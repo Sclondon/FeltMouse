@@ -1,8 +1,9 @@
 extends Node3D
-## Felt Mouse: a little felt mouse who lives in a mug of cocoa on a kitchen counter decorated for Christmas.
-## He pops out of the foam, hops down, and then the player walks him about the counter (the stick), has him
-## toss his candy (the candy button) or sends him home to the mug (the mug button), where he sits down into
-## the foam, ducks under and pops out again.
+## Mouse in the House: a little felt mouse who lives in a mug of cocoa in a kitchen decorated for Christmas.
+## He pops out of the foam, hops down, and the player walks him about the counter, down the planks to the table, the
+## chair and the floor, and back, finding the cookies (scripts/cookies.gd) and keeping away from the cat (scripts/cat.gd).
+## He is a CharacterBody3D among fixed shapes (scripts/room.gd). The moving is done in _physics_process; everything
+## that is only looks is done in step(), from his place between two physics ticks.
 ## Models: models/mouse.glb (tools/build_mouse.py) and models/kitchen.glb (tools/build_kitchen.py), with
 ## data/kitchen.json saying where he can walk. The mouse's material names say how each part is dressed:
 ## felt_* and fleece_* get the felt shader and shells of fuzz, fibre_* are the loose strings and loops (the
@@ -12,6 +13,7 @@ const FELT: Shader = preload("res://shaders/felt.gdshader")
 const MODEL: PackedScene = preload("res://models/mouse.glb")
 const KITCHEN: PackedScene = preload("res://models/kitchen.glb")
 const Hud := preload("res://scripts/hud.gd")
+const Room := preload("res://scripts/room.gd")
 const SHELLS := 14  ## layers of fuzz on a computer
 const SHELLS_PHONE := 8  ## fewer on a phone in a browser, where every layer is drawn over the last
 
@@ -58,14 +60,17 @@ const ARMS_UP := 1.6      ## how far the arms swing to hold the candy over his h
 const TOSS_HEIGHT := 0.5  ## how high the candy flies above his raised hands
 const ARMS_STRETCH := 1.0  ## how much longer the arms get as they straighten upward
 const ARMS_HANG := 0.5     ## how far down and back the arms hang when his hands are empty, radians
-const WALK_SPEED := 2.7   ## counter units a second (the mug is 1 wide)
+const WALK_SPEED := 3.2   ## units a second (the mug is 1 wide)
 const STEPS_SLOW := 1.9    ## steps a second creeping along
 const STEPS_FAST := 3.1    ## steps a second flat out
 const BODY := 0.3        ## how much room he needs round him
 const JUMP_SPEED := 6.6    ## how fast he leaves the ground: with GRAVITY, a jump about 1.35 high (he is 1.2 tall)
 const GRAVITY := 16.0
-const CLIMB := 1.3         ## the tallest thing he can land on
-const STEP_UP := 0.25      ## low enough to walk up onto without a jump (the cookie plate)
+const TALL := 1.2          ## his height, for bumping into things
+const STEP_UP := 0.27      ## low enough to walk up onto without a jump (the cookie plate, the end of a plank)
+const LEDGE := 2.6         ## he will not walk off a drop deeper than this (he can still jump off it)
+const COYOTE := 0.1        ## seconds after walking off an edge when a jump still counts
+const FALL_MAX := 18.0
 const MUG_REACH := 2.3     ## how near his mug the interact button means "go home"
 const HOP_SPOT := Vector3(0.0, 0.0, 1.9)  ## where he lands on the counter, in front of the mug
 const LIGHT_STRING_ENERGY := 0.03  ## each swag's one real light (the lights component multiplies it by the scale)
@@ -125,6 +130,21 @@ var _moving := 0.0  # 0 standing .. 1 walking, eased
 var _time := 0.0
 var _focus := Vector3(0.0, 1.1, 0.0)
 var _walk := {"left": -10.0, "right": 10.0, "front": 2.9, "back": -2.7, "obstacles": []}
+var _room: Room
+var _body: CharacterBody3D
+var _was := Vector3.ZERO   # his place at the last two physics ticks: he is drawn between them
+var _now := Vector3.ZERO
+var _want := Vector2.ZERO  # which way he is being walked, in the world (x, z)
+var _off_ground := 0.0     # seconds since he last stood on something
+var _nook := {}            # the hiding place he is in
+var _nook_in := 0.0        # 0 the camera follows him .. 1 it looks into his hiding place
+var _steer_yaw := 0.0      # the view his stick goes by: held while the camera swings round by itself
+var _steer_held := false
+var _steer_stick := Vector2.ZERO
+var _dragged := 10.0       # seconds since the player last turned the view
+var _camera_ball := SphereShape3D.new()
+var _reach := 13.0         # how far back the camera is, once kept out of the furniture
+var _tip := 0.0            # how much it tips down over him when there is no room behind
 var _materials := {}
 var _foam: Array[ShaderMaterial] = []
 var _shells := SHELLS
@@ -170,6 +190,7 @@ func _ready() -> void:
 	if OS.has_feature("web_android") or OS.has_feature("web_ios"):
 		_shells = SHELLS_PHONE
 	_build_stage()
+	_build_body()
 	var model := MODEL.instantiate()
 	add_child(model)
 	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
@@ -260,6 +281,8 @@ const DETAIL := {
 	"cookie": ["sugar", 1.6, "felt_n", 0.8], "gingerbread": ["felt", 0.9, "felt_n", 0.7], "choc": ["glaze", 1.0, "paper_n", 0.2],
 	"wrap_red": ["dots", 1.3, "paper_n", 0.3], "wrap_green": ["stripes", 1.0, "paper_n", 0.3],
 	"wrap_gold": ["dots", 2.4, "paper_n", 0.3], "wax": ["glaze", 0.8, "paper_n", 0.25],
+	"enamel": ["glaze", 0.25, "paper_n", 0.15], "bowl": ["glaze", 0.4, "paper_n", 0.12], "brass": ["glaze", 0.6, "paper_n", 0.1],
+	"wood_": ["grain", 0.35, "felt_n", 0.35], "cloth_": ["felt", 0.8, "felt_n", 1.0],
 }
 const DETAIL_PLAIN := ["paper", 0.3, "paper_n", 0.8]
 
@@ -385,7 +408,11 @@ func _build_stage() -> void:
 
 	var kitchen := KITCHEN.instantiate()
 	add_child(kitchen)
+	_room = Room.new()
+	add_child(_room)
+	_room.build(phone, CANDLE_ENERGY)
 	_texture_kitchen(kitchen)
+	_texture_kitchen(_room.get_child(0))
 	# a real light at each lamp the model marks (Lamp_glow_<colour>_...), in the colour of its bulb
 	var glows := {}
 	for mi: MeshInstance3D in kitchen.find_children("*", "MeshInstance3D", true, false):
@@ -515,6 +542,7 @@ func _build_stage() -> void:
 		house.size = HOUSE_SIZE
 		house.seed = 7
 		house.low_detail = phone
+		house.collision = true
 		house.position = Vector3(plot[0], plot[1], plot[2])
 		house.rotation.y = deg_to_rad(plot[3])
 		add_child(house)
@@ -591,15 +619,61 @@ func _build_stage() -> void:
 	if _walk.has("presents"):
 		_sights.append(Vector3(_walk["presents"][0], 0.8, _walk["presents"][2]))
 
+	_camera_ball.radius = 0.3
 	_camera = Camera3D.new()
 	_camera.fov = 41.0
 	add_child(_camera)
 
 
 # ---------------------------------------------------------------------------------------------- the game
+## His body, and the counter made solid: its top, its ends and the things on it (the room's own things are done by
+## scripts/room.gd). The things' places are the circles and boxes of data/kitchen.json, as before.
+func _build_body() -> void:
+	var low := _room.low_body()
+	_room.add_box(low, Vector3(-10.4, -0.6, -4.0), Vector3(16.4, 0.0, 2.9))
+	_room.add_box(low, Vector3(-10.4, -0.6, -5.0), Vector3(16.4, 9.0, float(_walk["back"]) - BODY))
+	_room.add_box(low, Vector3(-10.4, 0.0, -4.0), Vector3(float(_walk["left"]) - BODY, 9.0, 2.9))
+	_room.add_box(low, Vector3(float(_walk["right"]) + BODY, 0.0, -4.0), Vector3(16.4, 9.0, 2.9))
+	for b: Array in _walk.get("boxes", []):
+		_room.add_box(low, Vector3(b[0], 0.0, b[1]), Vector3(b[2], 9.0, b[3]))
+	for o: Array in _walk["obstacles"]:
+		_room.add_round(low, Vector3(o[0], 0.0, o[1]), o[2], o[3] if o.size() > 3 else 9.0)
+	_body = CharacterBody3D.new()
+	_body.collision_layer = 0
+	_body.collision_mask = Room.SOLID
+	_body.floor_max_angle = deg_to_rad(50.0)
+	_body.floor_snap_length = 0.3
+	var shape := CapsuleShape3D.new()
+	shape.radius = BODY
+	shape.height = TALL
+	var holder := CollisionShape3D.new()
+	holder.shape = shape
+	holder.position = Vector3(0.0, TALL * 0.5, 0.0)
+	_body.add_child(holder)
+	add_child(_body)
+
+
+## Puts him down somewhere, at rest.
+func place(at: Vector3) -> void:
+	_body.position = at
+	_body.velocity = Vector3.ZERO
+	_body.force_update_transform()
+	_was = at
+	_now = at
+	_spot = at
+	_on_ground = true
+	_rise = 0.0
+	_off_ground = 0.0
+
+
 func _process(delta: float) -> void:
 	if playing:
 		step(delta)
+
+
+func _physics_process(delta: float) -> void:
+	if playing and act == Act.FREE:
+		_move(delta)
 
 
 ## One frame of the game.
@@ -622,9 +696,7 @@ func step(delta: float) -> void:
 			_face = lerp_angle(_face, 0.0, minf(delta * 8.0, 1.0))
 			p.face = _face
 			if _hop >= 1.0:
-				_spot = _hop_to
-				_on_ground = true
-				_rise = 0.0
+				place(_hop_to)
 				_landed = 1.0
 				_dust.ring(_spot, 7, 1.2, 0.22)
 				if act == Act.HOP_DOWN:
@@ -654,8 +726,7 @@ func step(delta: float) -> void:
 	_hold = move_toward(_hold, 1.0 if holding else 0.0, delta * 3.5)
 	_head_look(p, delta)
 	_apply(p)
-	_focus = _focus.lerp(_mouse.position + Vector3(0.0, 2.9, 0.0), minf(delta * 5.0, 1.0) if delta > 0.0 else 1.0)
-	_place_camera()
+	_place_camera(delta)
 	_hud.queue_redraw()
 
 
@@ -669,9 +740,11 @@ func _start_hop(from: Vector3, to: Vector3, next: Act) -> void:
 ## The jump button: a hop off a ring of dust. He can land on low things (the rolling pin, the presents, the
 ## cookie plate), and landing on the cocoa's foam takes him home.
 func jump() -> void:
-	if act == Act.FREE and _on_ground:
+	if act == Act.FREE and (_on_ground or _off_ground < COYOTE) and _rise <= 0.01:
 		_rise = JUMP_SPEED
+		_body.velocity.y = JUMP_SPEED
 		_on_ground = false
+		_off_ground = COYOTE
 		_trail = 0.3
 		_dust.ring(_spot, 6, 1.1, 0.2)
 
@@ -692,7 +765,7 @@ func interact() -> void:
 func what_interact() -> String:
 	if _nutcracker and _spot.distance_to(_nutcracker.position) < NUT_REACH:
 		return "crack"
-	return "home" if Vector2(_spot.x, _spot.z).length() < MUG_REACH and _spot.y < 0.1 else "toss"
+	return "home" if Vector2(_spot.x, _spot.z).length() < MUG_REACH and absf(_spot.y) < 0.1 else "toss"
 
 
 ## He lifts his candy, tosses it and catches it.
@@ -714,26 +787,98 @@ func can_act() -> bool:
 	return act == Act.FREE
 
 
-func _walk_about(p: Pose, delta: float) -> void:
-	var want := Vector2.ZERO  # x right, y away from the camera
+## One physics tick of walking, jumping and falling.
+func _move(delta: float) -> void:
+	_want = Vector2.ZERO  # x right, y toward the front wall
 	if not autopilot.is_empty():
-		var to := autopilot[0] - Vector2(_spot.x, _spot.z)
+		var to := autopilot[0] - Vector2(_now.x, _now.z)
 		if to.length() < 0.15:
 			autopilot.pop_front()
 		else:
-			want = to.normalized()
+			_want = to.normalized()
 	else:
-		want = stick
-		want.x += float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
-		want.y += float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
-		want = want.limit_length(1.0)
+		var push := _stick_push()
 		# the stick is as the camera sees it: up the screen is away from the camera
-		want = Vector2(want.x * cos(yaw) - want.y * sin(yaw), -want.x * sin(yaw) - want.y * cos(yaw))
+		var view := _steer(push)
+		_want = Vector2(push.x * cos(view) - push.y * sin(view), -push.x * sin(view) - push.y * cos(view))
+	if _want.length() < 0.08:
+		_want = Vector2.ZERO
+	var step := _keep_off_ledges(_want) * WALK_SPEED
+	_rise = maxf(_rise - GRAVITY * delta, -FALL_MAX) if not _on_ground else 0.0
+	_body.velocity = Vector3(step.x, _rise, step.y)
+	var was_on_ground := _on_ground
+	_body.move_and_slide()
+	if was_on_ground and _body.is_on_wall() and step.length() > 0.1:
+		_step_up(step)
+	_rise = _body.velocity.y
+	_on_ground = _body.is_on_floor() and (was_on_ground or _rise <= 0.01)
+	_off_ground = 0.0 if _on_ground else _off_ground + delta
+	if _on_ground:
+		_rise = 0.0
+	_was = _now
+	_now = _body.position
+	if _on_ground and not was_on_ground:
+		_landed = 1.0
+		_dust.ring(_now, 7, 1.2, 0.22)
+		if absf(_now.y - FOAM_TOP) < 0.06 and Vector2(_now.x, _now.z).length() < 0.8:
+			# onto his own mug: down into the foam he goes
+			act = Act.SIT
+			clock = T_SINK
+			place(Vector3(0.0, FOAM_TOP, 0.0))
+	if _now.y < float(_room.data["floor"]) - 3.0:
+		place(HOP_SPOT)  # (nothing should let him out of the room, but he must never be lost)
+
+
+## What the stick and the keys are asking for: x right, y up the screen.
+func _stick_push() -> Vector2:
+	var push := stick
+	push.x += float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+	push.y += float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
+	return push.limit_length(1.0)
+
+
+## Which way round the view is, for the stick. While the camera swings round by itself to look into a hiding place, it
+## stays as it was until the stick is let go or turned, so a steady push keeps him going straight.
+func _steer(push: Vector2) -> float:
+	if _steer_held and (push.length() < 0.08 or absf(push.angle_to(_steer_stick)) > 0.6):
+		_steer_held = false
+	if not _steer_held:
+		_steer_yaw = yaw
+	return _steer_yaw
+
+
+## He stops at the edge of a long drop, or goes along it; only a jump takes him over.
+func _keep_off_ledges(want: Vector2) -> Vector2:
+	if not _on_ground or want == Vector2.ZERO:
+		return want
+	for way: Vector2 in [want, Vector2(want.x, 0.0), Vector2(0.0, want.y)]:
+		if way.length() < 0.05:
+			continue
+		var ahead := way.normalized() * 0.4
+		var from := _now + Vector3(ahead.x, 0.5, ahead.y)
+		var ray := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * (LEDGE + 0.5), Room.SOLID)
+		ray.hit_from_inside = true
+		if not get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+			return way
+	return Vector2.ZERO
+
+
+## Up onto a low edge he has walked into (a plate, the end of a plank).
+func _step_up(step: Vector2) -> void:
+	var up := Vector3(0.0, STEP_UP, 0.0)
+	var on := Vector3(step.x, 0.0, step.y).normalized() * 0.1
+	var from := _body.global_transform
+	if _body.test_move(from, up) or _body.test_move(from.translated(up), on):
+		return
+	_body.position += up + on
+	_body.move_and_collide(-up)
+
+
+func _walk_about(p: Pose, delta: float) -> void:
+	_spot = _was.lerp(_now, Engine.get_physics_interpolation_fraction())
+	var want := _want
 	var speed := want.length()
 	if speed > 0.08:
-		_spot.x += want.x * WALK_SPEED * delta
-		_spot.z += want.y * WALK_SPEED * delta
-		_keep_on_counter()
 		_face = lerp_angle(_face, atan2(want.x, want.y), minf(delta * 7.0, 1.0))
 		_moving = minf(_moving + delta * 4.5, 1.0)
 		if _on_ground:
@@ -747,31 +892,10 @@ func _walk_about(p: Pose, delta: float) -> void:
 				_dust.ring(_spot + side - Vector3(want.x, 0.0, want.y) * 0.1, 3, 0.55, 0.13)
 	else:
 		_moving = maxf(_moving - delta * 3.5, 0.0)
-
-	# up and down: he stands on the counter or on whatever low thing is under him, and falls off its edge
-	var floor_y := _floor_at(_spot.x, _spot.z)
-	if _on_ground:
-		if floor_y < _spot.y - 0.3:
-			_on_ground = false
-			_rise = 0.0
-		else:
-			_spot.y = floor_y
 	if not _on_ground:
-		_rise -= GRAVITY * delta
-		_spot.y += _rise * delta
 		_trail -= delta
 		if _trail > 0.0:
 			_dust.puff(_spot + Vector3(randf_range(-0.12, 0.12), 0.05, randf_range(-0.12, 0.12)), Vector3(0.0, -0.3, 0.0), 0.16)
-		if _rise <= 0.0 and _spot.y <= floor_y:
-			_spot.y = floor_y
-			_on_ground = true
-			_landed = 1.0
-			_dust.ring(_spot, 7, 1.2, 0.22)
-			if is_equal_approx(floor_y, FOAM_TOP) and Vector2(_spot.x, _spot.z).length() < 0.7:
-				# onto his own mug: down into the foam he goes
-				act = Act.SIT
-				clock = T_SINK
-				_spot = Vector3(0.0, FOAM_TOP, 0.0)
 	_landed = maxf(_landed - delta * 4.5, 0.0)
 
 	# How he looks doing it. Nothing moves on the same beat as anything else, which is what keeps it from looking like
@@ -805,51 +929,6 @@ func _walk_about(p: Pose, delta: float) -> void:
 		lift = 0.0
 	p.squash *= 1.0 - 0.26 * _landed * _landed
 	p.pos = _spot + Vector3(0.0, lift - FEET * p.squash, 0.0)  # (his feet stay put however he is squashed)
-
-
-## The height of what is under a point of the counter: 0, or the top of a low thing he can stand on.
-func _floor_at(x: float, z: float) -> float:
-	var top := 0.0
-	for o: Array in _walk["obstacles"]:
-		if o.size() > 3 and o[3] <= CLIMB and Vector2(x - o[0], z - o[1]).length() < o[2]:
-			top = maxf(top, o[3])
-	return top
-
-
-## Keeps him on the counter top and out of the things standing on it (unless he is above them, or they are low
-## enough to step up onto).
-func _keep_on_counter() -> void:
-	for round in 2:
-		for o: Array in _walk["obstacles"]:
-			var tall: float = o[3] if o.size() > 3 else 99.0
-			if _spot.y >= tall - 0.03 or (tall <= STEP_UP and _on_ground):
-				continue
-			var away := Vector2(_spot.x - o[0], _spot.z - o[1])
-			var room: float = o[2] + BODY
-			if away.length() < room:
-				away = away.normalized() * room if away.length() > 0.001 else Vector2(0.0, room)
-				_spot.x = o[0] + away.x
-				_spot.z = o[1] + away.y
-		if _house and _spot.y < 2.0:
-			# the gingerbread house's walls (its doorway is left open)
-			var clear: Vector3 = _house.push_out_walls(_spot, BODY * 0.7)
-			_spot.x = clear.x
-			_spot.z = clear.z
-		for b: Array in _walk.get("boxes", []):
-			# a rectangle (the sink): out by the nearest side
-			var x0: float = b[0] - BODY
-			var z0: float = b[1] - BODY
-			var x1: float = b[2] + BODY
-			var z1: float = b[3] + BODY
-			if _spot.x > x0 and _spot.x < x1 and _spot.z > z0 and _spot.z < z1:
-				var outs := [_spot.x - x0, x1 - _spot.x, _spot.z - z0, z1 - _spot.z]
-				match outs.find(outs.min()):
-					0: _spot.x = x0
-					1: _spot.x = x1
-					2: _spot.z = z0
-					3: _spot.z = z1
-		_spot.x = clampf(_spot.x, _walk["left"], _walk["right"])
-		_spot.z = clampf(_spot.z, _walk["back"], _walk["front"])
 
 
 ## The set pieces in the mug: popping out (0 .. T_READY) and sitting back in (T_SINK .. T_END).
@@ -1044,10 +1123,70 @@ func _apply(p: Pose) -> void:
 		m.set_shader_parameter("foam_ring_at", p.ring_at)
 
 
-func _place_camera() -> void:
-	var dir := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
-	_camera.position = _focus + dir * distance
-	_camera.look_at(_focus)
+## The camera. On the counter it is as it always was: the player turns it a little either way, and the side walls are
+## see-through from behind. Down in the room it can go right round, turns gently after him as he walks sideways, and
+## is kept out of the furniture and walls; with no room behind him it tips up to look down over him. In a hiding place
+## it looks in from outside.
+func _place_camera(delta: float) -> void:
+	_dragged += delta
+	var on_counter := _spot.y > -0.6 and _spot.z < 3.0
+	var walking := act == Act.FREE
+	var now_in := _room.nook_at(_spot) if walking else {}
+	if now_in.is_empty() != _nook.is_empty() and delta > 0.0:
+		_steer_held = true
+		_steer_stick = _stick_push()
+	if not now_in.is_empty():
+		_nook = now_in
+		yaw = lerp_angle(yaw, float(_nook["yaw"]), minf(delta * 3.0, 1.0))
+	elif on_counter:
+		yaw = wrapf(yaw, -PI, PI)
+		yaw = lerpf(yaw, clampf(yaw, -0.8, 0.8), minf(delta * 3.0, 1.0) if delta > 0.0 else 1.0)
+	elif walking and not _steer_held and _dragged > 1.0:
+		yaw -= _stick_push().x * 1.15 * delta
+	_nook_in = move_toward(_nook_in, 0.0 if now_in.is_empty() else 1.0, delta * 2.2)
+
+	var ease := minf(delta * 5.0, 1.0) if delta > 0.0 else 1.0
+	var mask := Room.BIG if on_counter else Room.BIG | Room.SIDES
+	var head := Vector3(_mouse.position.x, _mouse.position.y + 0.9, _mouse.position.z)
+	var lift := _clear(head, Vector3.UP * 2.0, Room.BIG)
+	_focus = _focus.lerp(head + Vector3.UP * lift, ease)
+	var room := _clear(_focus, _out(pitch + _tip) * distance, mask)
+	# no room behind him: tip up until there is
+	var want_tip := 0.0
+	if not on_counter and now_in.is_empty():
+		for tip: float in [0.0, 0.25, 0.5, 0.75, 1.0, 1.15]:
+			want_tip = tip
+			if _clear(_focus, _out(pitch + tip) * distance, mask) > minf(distance, 6.0):
+				break
+	_tip = lerpf(_tip, want_tip, minf(delta * 2.0, 1.0))
+	_reach = minf(room, lerpf(_reach, room, minf(delta * 4.0, 1.0) if delta > 0.0 else 1.0))
+	var at := _focus + _out(pitch + _tip) * _reach
+	var look := _focus
+	if _nook_in > 0.0 and not _nook.is_empty():
+		var into := smoothstep(0.0, 1.0, _nook_in)
+		var eye: Array = _nook["eye"]
+		at = at.lerp(Vector3(eye[0], eye[1], eye[2]), into)
+		look = look.lerp(head, into)
+	elif _nook_in <= 0.0:
+		_nook = {}
+	_camera.position = at
+	_camera.look_at(look)
+	_room.fade_between(at, head, delta)
+
+
+func _out(tip: float) -> Vector3:
+	var up := clampf(tip, 0.02, 1.45)
+	return Vector3(sin(yaw) * cos(up), sin(up), cos(yaw) * cos(up))
+
+
+## How far a ball about the size of the camera can go along a line before it meets something.
+func _clear(from: Vector3, by: Vector3, mask: int) -> float:
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _camera_ball
+	query.transform = Transform3D(Basis.IDENTITY, from)
+	query.motion = by
+	query.collision_mask = mask
+	return by.length() * get_world_3d().direct_space_state.cast_motion(query)[0]
 
 
 # ---------------------------------------------------------------------------------------------- touch and keys
@@ -1083,7 +1222,8 @@ func _input(event: InputEvent) -> void:
 					distance = clampf(distance * _pinch / gap, 4.0, 20.0)
 				_pinch = gap
 			else:
-				yaw = clampf(yaw - event.relative.x * 0.006, -0.8, 0.8)  # (further round, the camera ends up inside the cabinets)
+				yaw -= event.relative.x * 0.006  # (on the counter, _place_camera brings it back from inside the cabinets)
+				_dragged = 0.0
 				pitch = clampf(pitch + event.relative.y * 0.005, 0.12, 1.2)
 	elif event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
