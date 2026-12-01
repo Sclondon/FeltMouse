@@ -6,6 +6,7 @@ shader_type spatial;
 render_mode cull_back, diffuse_lambert_wrap;
 
 uniform vec3 tint : source_color = vec3(0.9);
+uniform sampler2D paint : source_color, hint_default_white, filter_linear_mipmap;  // a picture over the tint (the cat's stripes)
 uniform float layer = 0.0;        // 0 the skin, up to 1 the tips of the fuzz
 uniform float fuzz_length = 0.012; // how far the longest fibres stand off the skin
 uniform float fibre_density = 200.0; // fibres per unit length
@@ -54,7 +55,8 @@ void fragment() {
 	vec3 cell = floor(p);
 	float h = hash(cell);
 	float shade = hash(cell + 17.0);
-	vec3 col = tint * (1.0 - mottle + 2.0 * mottle * shade);
+	vec3 dye = tint * texture(paint, UV).rgb;
+	vec3 col = dye * (1.0 - mottle + 2.0 * mottle * shade);
 	if (layer > 0.0) {
 		vec3 f = fract(p) - 0.5 - (vec3(shade, h, fract(shade * 7.0)) - 0.5) * 0.5;
 		bool fibre = layer <= h * h * fuzz_fill && dot(f, f) < 0.22 * (1.0 - 0.6 * layer);
@@ -69,7 +71,7 @@ void fragment() {
 		col *= 0.86 + 0.1 * hash(floor(p * 0.5));
 	}
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	ALBEDO = col + tint * rim * edge_glow;
+	ALBEDO = col + dye * rim * edge_glow;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.03;
 }

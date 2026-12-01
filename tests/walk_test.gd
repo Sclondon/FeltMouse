@@ -3,7 +3,7 @@ extends SceneTree
 ## the planks to the floor, into every hiding place, and back up to the counter. Headless, faster than real time:
 ##   godot --headless --path . --audio-driver Dummy --fixed-fps 60 -s res://tests/walk_test.gd
 
-const DOWN := [Vector2(2.6, 1.6), Vector2(2.6, 12.0), Vector2(7.0, 12.6), Vector2(13.1, 12.6), Vector2(13.0, 14.6),
+const DOWN := [Vector2(3.2, 1.6), Vector2(3.2, 12.0), Vector2(7.0, 12.6), Vector2(13.1, 12.6), Vector2(13.0, 14.6),
 	Vector2(11.4, 15.4), Vector2(11.4, 24.0)]
 const HIDING := [
 	["mouse hole", [Vector2(6.0, 23.6), Vector2(2.4, 23.5), Vector2(2.4, 27.6)]],
@@ -14,7 +14,7 @@ const HIDING := [
 	["under the tree", [Vector2(9.7, 13.5), Vector2(9.7, 8.9), Vector2(11.0, 8.4)]],
 ]
 const UP := [Vector2(9.7, 8.9), Vector2(9.7, 18.0), Vector2(9.7, 24.2), Vector2(11.4, 24.2), Vector2(11.4, 15.0),
-	Vector2(13.0, 14.6), Vector2(13.1, 12.6), Vector2(7.6, 12.6), Vector2(2.6, 12.2), Vector2(2.6, 1.2)]
+	Vector2(13.0, 14.6), Vector2(13.1, 12.6), Vector2(7.6, 12.6), Vector2(3.2, 12.2), Vector2(3.2, 1.2)]
 
 var main: Node
 var bad := 0
@@ -24,6 +24,10 @@ func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame
+	if main.get("cat") == null:
+		print("FAILED: the game did not start (see the script errors above)")
+		quit(1)
+		return
 	if main.get("cat"):
 		main.cat.rest(1e9)
 	var waited := 0

@@ -14,6 +14,8 @@ const MODEL: PackedScene = preload("res://models/mouse.glb")
 const KITCHEN: PackedScene = preload("res://models/kitchen.glb")
 const Hud := preload("res://scripts/hud.gd")
 const Room := preload("res://scripts/room.gd")
+const Cat := preload("res://scripts/cat.gd")
+const Cookies := preload("res://scripts/cookies.gd")
 const SHELLS := 14  ## layers of fuzz on a computer
 const SHELLS_PHONE := 8  ## fewer on a phone in a browser, where every layer is drawn over the last
 
@@ -29,10 +31,13 @@ const LOOKS := {
 	"felt_wafer": {"fuzz_length": 0.012, "fibre_density": 420.0, "fuzz_fill": 0.5, "stray": 0.05},
 	"felt_black": {"fuzz_length": 0.010, "fibre_density": 520.0, "fuzz_fill": 0.8, "stray": 0.0},
 	"fleece_white": {"fuzz_length": 0.020, "fibre_density": 300.0, "fuzz_fill": 0.8, "stray": 0.01},
+	"felt_cat": {"fuzz_length": 0.055, "fibre_density": 190.0, "fuzz_fill": 0.55, "stray": 0.05},
 }
+const CAT_SHELLS := 6        ## the cat is big on the screen: it makes do with fewer layers of fuzz
+const CAT_SHELLS_PHONE := 3
 
 ## What he is doing.
-enum Act { POP, HOP_DOWN, FREE, TOSS, HOP_UP, SIT }
+enum Act { POP, HOP_DOWN, FREE, TOSS, HOP_UP, SIT, CAUGHT, PARTY }
 
 ## The times of his set pieces, in seconds on one clock: under the foam, burst out, fall, land (POP runs
 ## 0 .. T_READY); lift and toss the candy (TOSS runs T_TOSS .. T_SINK); sit down into the foam, sit, duck
@@ -86,6 +91,12 @@ var MORE_CANDLES := [
 	[Candle.Kind.TEALIGHT, Candle.Wax.WHITE, Vector3(6.9, 2.32, -3.42), 0.8, 0.55],
 ]
 
+const CAUGHT_TIME := 1.15   ## the cat bats him up in the air, and the picture closes on him
+const PARTY_HOPS := 2.4     ## when he has every cookie: three hops and a turn, ...
+const PARTY_TIME := 5.4     ## ... a toss of his candy, and the picture closes
+const CURTAIN := 0.55       ## how long the picture takes to close, and to open again
+const REOPEN := 1.0         ## when he starts again from his mug, the show takes up from here
+
 ## How he is posed at one moment.
 class Pose:
 	var pos := Vector3.ZERO  # MouseRoot
@@ -130,6 +141,15 @@ var _moving := 0.0  # 0 standing .. 1 walking, eased
 var _time := 0.0
 var _focus := Vector3(0.0, 1.1, 0.0)
 var _walk := {"left": -10.0, "right": 10.0, "front": 2.9, "back": -2.7, "obstacles": []}
+var cat: Cat
+var cookies: Cookies
+var curtain := 0.0         ## 0 the whole picture .. 1 closed (drawn by the hud)
+var _curtain_to := 0.0
+var _cheer := 0.0          # 1 as he finds a cookie, fading: his arms go up
+var _snap := false         # the camera goes straight to him, unseen behind the closed picture
+var _flung := Vector3.ZERO # which way the cat bats him
+var _ding: AudioStreamPlayer
+var _mew: AudioStreamPlayer
 var _room: Room
 var _body: CharacterBody3D
 var _was := Vector3.ZERO   # his place at the last two physics ticks: he is drawn between them
@@ -187,14 +207,14 @@ var _nutcracker: Node3D
 
 
 func _ready() -> void:
-	if OS.has_feature("web_android") or OS.has_feature("web_ios"):
+	if OS.has_feature("web_android") or OS.has_feature("web_ios") or "--phone" in OS.get_cmdline_user_args():
 		_shells = SHELLS_PHONE
 	_build_stage()
 	_build_body()
 	var model := MODEL.instantiate()
 	add_child(model)
 	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
-		_dress(mi)
+		dress(mi)
 	_mouse = model.find_child("MouseRoot", true, false)
 	_legs = [model.find_child("LegPivotL", true, false), model.find_child("LegPivotR", true, false)]
 	_tail = model.find_child("TailPivot", true, false)
@@ -211,6 +231,18 @@ func _ready() -> void:
 	_dust.blobs = 70
 	_dust.life = 0.5
 	add_child(_dust)
+	cookies = Cookies.new()
+	add_child(cookies)
+	cookies.build(_room.data["cookies"])
+	cookies.eaten.connect(_on_cookie)
+	cat = Cat.new()
+	cat.game = self
+	cat.room = _room
+	add_child(cat)
+	cat.noticed.connect(func() -> void: _mew.play())
+	cat.caught.connect(_on_caught)
+	_ding = _sound("cookie", -13.0)
+	_mew = _sound("mew", -12.0)
 	_hud = Hud.new()
 	_hud.game = self
 	var layer := CanvasLayer.new()
@@ -220,14 +252,14 @@ func _ready() -> void:
 
 
 # ---------------------------------------------------------------------------------------------- dressing
-func _dress(mi: MeshInstance3D) -> void:
+func dress(mi: MeshInstance3D) -> void:
 	var src := mi.mesh.surface_get_material(0) as BaseMaterial3D
 	if src == null:
 		return
 	var kind := String(src.resource_name)
 	var foam := mi.name.begins_with("Cream") or mi.name == "FibresCream"
 	if kind.begins_with("fibre"):
-		# the loose strings and loops: hair-thin, so they throw no shadow
+		# the loose strings and loops, hair-thin, so they throw no shadow
 		mi.set_surface_override_material(0, _felt(kind, src.albedo_color, 0, foam))
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		return
@@ -238,23 +270,28 @@ func _dress(mi: MeshInstance3D) -> void:
 		else:
 			src.roughness = 1.0
 		return
-	mi.set_surface_override_material(0, _felt(kind, src.albedo_color, 0, foam))
-	for i in range(1, _shells + 1):
+	var shells := _shells
+	if kind == "felt_cat":
+		shells = CAT_SHELLS_PHONE if _shells == SHELLS_PHONE else CAT_SHELLS
+	mi.set_surface_override_material(0, _felt(kind, src.albedo_color, 0, foam, shells, src.albedo_texture))
+	for i in range(1, shells + 1):
 		var shell := MeshInstance3D.new()
 		shell.mesh = mi.mesh
-		shell.material_override = _felt(kind, src.albedo_color, i, foam)
+		shell.material_override = _felt(kind, src.albedo_color, i, foam, shells, src.albedo_texture)
 		shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.add_child(shell)
 
 
-func _felt(kind: String, colour: Color, shell: int, foam: bool) -> ShaderMaterial:
+func _felt(kind: String, colour: Color, shell: int, foam: bool, shells := SHELLS, paint: Texture2D = null) -> ShaderMaterial:
 	var key := "%s/%d/%s" % [kind, shell, foam]
 	if _materials.has(key):
 		return _materials[key]
 	var m := ShaderMaterial.new()
 	m.shader = FELT
 	m.set_shader_parameter("tint", colour)
-	m.set_shader_parameter("layer", float(shell) / _shells)
+	m.set_shader_parameter("layer", float(shell) / shells)
+	if paint:
+		m.set_shader_parameter("paint", paint)
 	if LOOKS.has(kind):
 		var look: Dictionary = LOOKS[kind]
 		for k: String in look:
@@ -372,7 +409,7 @@ func _texture_kitchen(kitchen: Node) -> void:
 
 
 func _build_stage() -> void:
-	var phone := OS.has_feature("web_android") or OS.has_feature("web_ios")
+	var phone := OS.has_feature("web_android") or OS.has_feature("web_ios") or "--phone" in OS.get_cmdline_user_args()
 	var file := FileAccess.open("res://data/kitchen.json", FileAccess.READ)
 	if file:
 		_walk = JSON.parse_string(file.get_as_text())
@@ -706,6 +743,43 @@ func step(delta: float) -> void:
 					clock = T_SINK
 		Act.FREE:
 			_walk_about(p, delta)
+			cookies.look_for(_spot + Vector3(0.0, 0.6, 0.0))
+			if cookies.found == cookies.total() and _on_ground and cat.doing != Cat.Do.POUNCE:
+				act = Act.PARTY
+				clock = 0.0
+				_moving = 0.0
+		Act.CAUGHT:
+			# harmless: batted up in the air, turning over, as the picture closes; then out of his mug he pops
+			clock += delta
+			var u := clock / CAUGHT_TIME
+			p.pos = _spot + _flung * u * 2.2 + Vector3(0.0, 4.0 * 2.2 * u * (1.0 - u) - FEET, 0.0)
+			p.face = _face + u * 7.0
+			p.squash = 1.0 + 0.2 * sin(u * 14.0)
+			p.kick = 0.7 * sin(u * 16.0)
+			p.fling = -1.4
+			if clock > CAUGHT_TIME - CURTAIN:
+				_curtain_to = 1.0
+			if curtain >= 1.0:
+				_start_again()
+		Act.PARTY:
+			clock += delta
+			p.pos = _spot - Vector3(0.0, FEET, 0.0)
+			p.face = _face
+			if clock < PARTY_HOPS:
+				var hop := fposmod(clock / PARTY_HOPS * 3.0, 1.0)
+				if int(clock / PARTY_HOPS * 3.0) != int((clock - delta) / PARTY_HOPS * 3.0) or clock <= delta:
+					_dust.ring(_spot, 8, 1.4, 0.24)
+				p.pos.y += 1.1 * 4.0 * hop * (1.0 - hop)
+				p.face = _face + TAU * smoothstep(0.0, 1.0, clock / PARTY_HOPS)
+				p.squash = 1.0 + 0.14 * sin(hop * PI) - 0.12 * smoothstep(0.85, 1.0, hop)
+				p.kick = 0.5 * sin(hop * PI)
+			else:
+				_toss_pose(p, T_TOSS + clock - PARTY_HOPS)
+			if clock > PARTY_TIME - CURTAIN:
+				_curtain_to = 1.0
+			if curtain >= 1.0:
+				cookies.reset()
+				_start_again()
 		Act.TOSS:
 			if _hold >= 0.99:  # (first he brings the candy out)
 				clock += delta
@@ -722,12 +796,63 @@ func step(delta: float) -> void:
 				clock = 0.0
 	# the candy is in his hands in the mug, when he tosses it and on the way home; walking about, it is tucked away
 	# ("The mouse shouldnt carry the candy around all the time", the user)
-	var holding := act != Act.FREE and act != Act.HOP_DOWN
+	var holding := not act in [Act.FREE, Act.HOP_DOWN, Act.CAUGHT]
 	_hold = move_toward(_hold, 1.0 if holding else 0.0, delta * 3.5)
+	curtain = move_toward(curtain, _curtain_to, delta / CURTAIN)
+	_cheer = maxf(_cheer - delta * 1.8, 0.0)
+	cookies.step(delta)
 	_head_look(p, delta)
 	_apply(p)
 	_place_camera(delta)
 	_hud.queue_redraw()
+
+
+func _sound(named: String, volume: float) -> AudioStreamPlayer:
+	var player := AudioStreamPlayer.new()
+	player.stream = load("res://sounds/%s.wav" % named)
+	player.volume_db = volume
+	add_child(player)
+	return player
+
+
+## Where the cat should look for him.
+func mouse_at() -> Vector3:
+	return _now
+
+
+## The cat can only get him while he is out walking: never in his mug, popping out of it or celebrating.
+func can_be_caught() -> bool:
+	return act == Act.FREE or act == Act.TOSS
+
+
+func _on_cookie(at: Vector3) -> void:
+	_cheer = 1.0
+	_ding.play()
+	_dust.ring(at - Vector3(0.0, 0.3, 0.0), 6, 1.0, 0.16)
+
+
+func _on_caught() -> void:
+	autopilot.clear()
+	_spot = _now
+	_flung = (_spot - cat.position) * Vector3(1.0, 0.0, 1.0)
+	_flung = _flung.normalized() if _flung.length() > 0.1 else Vector3.BACK
+	_dust.ring(_spot, 9, 1.6, 0.26)
+	_on_ground = true
+	act = Act.CAUGHT
+	clock = 0.0
+
+
+## Back in his mug, behind the closed picture, about to pop out. The cookies he has found stay found.
+func _start_again() -> void:
+	place(Vector3.ZERO)
+	act = Act.POP
+	clock = REOPEN
+	_moving = 0.0
+	_face = 0.0
+	yaw = 0.2
+	pitch = 0.3
+	_snap = true
+	_curtain_to = 0.0
 
 
 func _start_hop(from: Vector3, to: Vector3, next: Act) -> void:
@@ -815,6 +940,9 @@ func _move(delta: float) -> void:
 	_off_ground = 0.0 if _on_ground else _off_ground + delta
 	if _on_ground:
 		_rise = 0.0
+	var aside := cat.push_out(_body.position)
+	if aside != Vector3.ZERO:
+		_body.move_and_collide(aside)
 	_was = _now
 	_now = _body.position
 	if _on_ground and not was_on_ground:
@@ -927,7 +1055,8 @@ func _walk_about(p: Pose, delta: float) -> void:
 		p.fling = -0.5 - 1.0 * maxf(up, 0.0)
 		p.tilt = 0.12
 		lift = 0.0
-	p.squash *= 1.0 - 0.26 * _landed * _landed
+	p.fling -= 1.5 * _cheer
+	p.squash *= 1.0 - 0.26 * _landed * _landed + 0.08 * sin(_cheer * 12.0) * _cheer
 	p.pos = _spot + Vector3(0.0, lift - FEET * p.squash, 0.0)  # (his feet stay put however he is squashed)
 
 
@@ -1040,6 +1169,11 @@ func _head_look(p: Pose, delta: float) -> void:
 					_look_point = sight
 					_look_some = true
 
+	# the cat up and about nearby is worth more than anything else
+	if cat.doing != Cat.Do.NAP and act == Act.FREE and head.distance_to(cat.position) < 11.0:
+		_look_point = cat.position + Vector3(0.0, 3.6, 0.0)
+		_look_some = true
+		_look_camera = false
 	var want_yaw := 0.0
 	var want_pitch := 0.0
 	if _look_some and p.seen:
@@ -1145,6 +1279,12 @@ func _place_camera(delta: float) -> void:
 		yaw -= _stick_push().x * 1.15 * delta
 	_nook_in = move_toward(_nook_in, 0.0 if now_in.is_empty() else 1.0, delta * 2.2)
 
+	if _snap:
+		delta = 0.0
+		_snap = false
+		_tip = 0.0
+		_nook_in = 0.0
+		_nook = {}
 	var ease := minf(delta * 5.0, 1.0) if delta > 0.0 else 1.0
 	var mask := Room.BIG if on_counter else Room.BIG | Room.SIDES
 	var head := Vector3(_mouse.position.x, _mouse.position.y + 0.9, _mouse.position.z)

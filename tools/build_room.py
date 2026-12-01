@@ -68,7 +68,7 @@ def gbox(name, x0, x1, y0, y1, z0, z1, material, solid=False, cam=False, soft=0.
     if soft > 0.0:
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=soft, segments=2, profile=0.6, affect="EDGES")
     if solid:
-        SOLIDS.append([x0, x1, y0, y1, z0, z1, cam, AREA if AREA == "chair" and not cam else ""])
+        SOLIDS.append([x0, x1, y0, y1, z0, z1, cam, AREA if AREA in ("chair", "rails") and not cam else ""])
     return tag(finish(name, bm, material, smooth=False))
 
 
@@ -283,7 +283,7 @@ SX0, SX1, SZ0, SZ1, STOP = LEFT, -3.4, 3.1, 9.9, -1.0
 BODY0 = FLOOR + GAP
 gbox("StoveBody", SX0, SX1, BODY0, STOP - 0.3, SZ0, SZ1, "enamel_cream", soft=0.25)
 gbox("StoveTop", SX0, SX1 + 0.12, STOP - 0.34, STOP, SZ0 - 0.08, SZ1 + 0.08, "enamel_black", soft=0.1)
-SOLIDS.append([SX0, SX1 + 0.1, BODY0, STOP, SZ0 - 0.08, SZ1 + 0.08, True])
+SOLIDS.append([SX0, SX1 + 0.1, BODY0, STOP, 2.9, SZ1 + 0.08, True])  # (no crack for him between it and the counter)
 for x in (SX0 + 0.5, SX1 - 0.5):
     for z in (SZ0 + 0.5, SZ1 - 0.5):
         gbox("StoveLeg", x - 0.22, x + 0.22, FLOOR, BODY0 + 0.1, z - 0.22, z + 0.22, "enamel_black", solid=True)
@@ -326,7 +326,7 @@ NO_CAT.append([FX0, FX1 + 0.2, FZ0, FZ1])
 
 # ---------------------------------------------------------------- the table, the chair, and the planks between them
 AREA = "table"
-TX0, TX1, TZ0, TZ1, TTOP = 0.6, 9.0, 10.6, 17.0, -2.6
+TX0, TX1, TZ0, TZ1, TTOP = 1.8, 9.0, 10.6, 17.0, -2.6
 gbox("TableTop", TX0, TX1, TTOP - 0.5, TTOP, TZ0, TZ1, "wood_table", solid=True, cam=True, soft=0.16)
 gbox("TableApron", TX0 + 0.55, TX1 - 0.55, TTOP - 1.3, TTOP - 0.45, TZ0 + 0.55, TZ1 - 0.55, "wood_table_leg", soft=0.04)
 for x in (TX0 + 0.85, TX1 - 0.85):
@@ -335,13 +335,19 @@ for x in (TX0 + 0.85, TX1 - 0.85):
         gput(lathe("TableLeg", [(0, 0), (0.28, 0), (0.32, 0.2), (0.24, 0.6), (0.3, 2.4), (0.44, 5.4), (0.34, 6.0), (0.46, 6.5), (0.46, 8.4), (0, 8.4)],
                    "wood_table_leg", segs=16), x, FLOOR, z)
         ROUNDS.append([x, z, 0.42, FLOOR, TTOP - 0.5, AREA])
-        NO_CAT.append([x - 0.35, x + 0.35, z - 0.35, z + 0.35])
+AREA = "rails"
+# rails between the legs, as on the chair: he runs under them, the cat cannot (and it has no room to turn in there)
+for z in (TZ0 + 0.85, TZ1 - 0.85):
+    gbox("TableRailX", TX0 + 0.95, TX1 - 0.95, FLOOR + 1.95, FLOOR + 2.3, z - 0.13, z + 0.13, "wood_table_leg", solid=True)
+for x in (TX0 + 0.85, TX1 - 0.85):
+    gbox("TableRailZ", x - 0.13, x + 0.13, FLOOR + 1.95, FLOOR + 2.3, TZ0 + 0.95, TZ1 - 0.95, "wood_table_leg", solid=True)
+NO_CAT.append([TX0 + 0.2, TX1 - 0.2, TZ0 + 0.2, TZ1 - 0.2])
 AREA = "table"
 # on the table: a bowl, and two cookbooks he can hop up
 gput(lathe("Bowl", [(0, 0), (0.7, 0), (0.75, 0.1), (1.2, 0.8), (1.35, 1.35), (1.42, 1.4), (1.3, 1.4), (1.1, 0.85), (0.6, 0.22), (0, 0.2)],
-           "bowl_blue", segs=36), 2.4, TTOP, 15.3)
-ROUNDS.append([2.4, 15.3, 1.4, TTOP, TTOP + 1.4])
-for nm, x0, x1, z0, z1, y, c in (("A", 4.6, 7.6, 14.2, 16.4, 0.0, "book_red"), ("B", 4.9, 7.4, 14.4, 16.1, 0.5, "book_green")):
+           "bowl_blue", segs=36), 3.3, TTOP, 15.5)
+ROUNDS.append([3.3, 15.5, 1.4, TTOP, TTOP + 1.4])
+for nm, x0, x1, z0, z1, y, c in (("A", 4.9, 7.6, 14.2, 16.4, 0.0, "book_red"), ("B", 5.2, 7.4, 14.4, 16.1, 0.5, "book_green")):
     gbox("Book%sCover" % nm, x0, x1, TTOP + y, TTOP + y + 0.07, z0, z1, c, soft=0.02)
     gbox("Book%sPages" % nm, x0 + 0.06, x1 - 0.08, TTOP + y + 0.06, TTOP + y + 0.44, z0 + 0.08, z1 - 0.08, "book_pages", soft=0.02)
     gbox("Book%sTop" % nm, x0, x1, TTOP + y + 0.43, TTOP + y + 0.5, z0, z1, c, soft=0.02)
@@ -409,14 +415,14 @@ def plank(name, a, b, wide, thick=0.2):
 
 
 AREA = "planks"
-plank("PlankCounterTable", (2.6, 0.2, 2.3), (2.6, TTOP + 0.2, 11.2), 2.2)
+plank("PlankCounterTable", (3.2, 0.2, 2.3), (3.2, TTOP + 0.2, 11.2), 2.2)
 plank("PlankTableChair", (8.8, TTOP + 0.2, 12.6), (12.25, CTOP + 0.2, 12.6), 1.8)
 plank("PlankChairFloor", (11.4, CTOP + 0.2, 15.6), (11.4, FLOOR + 0.12, 23.5), 2.0)
 NO_CAT.append([10.3, 12.5, 15.8, 23.8])
 
 # ---------------------------------------------------------------- the cat's bed, between the stove and the fridge
 AREA = "bed"
-BED = (-6.4, 14.7)
+BED = (-5.6, 13.8)  # (out from the wall far enough for it to turn round)
 gput(lathe("BedRim", [(0, 0), (2.7, 0), (3.0, 0.2), (3.1, 0.55), (2.95, 0.95), (2.6, 1.05), (2.35, 0.8), (2.3, 0.4), (0, 0.4)],
            "cloth_bed", segs=44), BED[0], FLOOR, BED[1])
 gput(lathe("BedCushion", [(0, 0.3), (2.2, 0.3), (2.32, 0.45), (2.1, 0.6), (0, 0.66)], "cloth_bed_in", segs=36), BED[0], FLOOR, BED[1])
@@ -438,7 +444,7 @@ DATA = {
     "solids": SOLIDS, "rounds": ROUNDS, "planks": PLANKS, "no_cat": NO_CAT, "nooks": NOOKS,
     "tree": [TREE[0], FLOOR, TREE[1]], "bed": [BED[0], FLOOR, BED[1]],
     # the cat's round: open places it strolls between
-    "cat_way": [[-1.2, 6.6], [4.6, 6.4], [8.0, 7.0], [-1.6, 12.6], [-1.0, 18.6], [2.4, 20.4], [7.4, 20.4], [4.8, 13.8]],
+    "cat_way": [[-1.2, 6.6], [4.6, 6.4], [8.0, 7.0], [-1.2, 18.6], [2.4, 20.4], [7.4, 20.4], [0.0, 9.0]],
     # strings of bulbs: [line, which way is off the wall]
     "strings": [
         [swag((TX0, TTOP - 0.35, TZ1 + 0.06), ((TX0 + TX1) / 2, TTOP - 0.35, TZ1 + 0.06), 0.7), [0, 0, 1]],
@@ -451,11 +457,11 @@ DATA = {
         [swag((RIGHT - 0.15, -5.4, 16.4), (RIGHT - 0.15, -5.4, 25.6), 1.2), [-1, 0, 0]],
     ],
     # candles: [kind, wax, x, y, z, size against life]
-    "candles": [["HOLLY", "RED", 1.7, TTOP, 12.1, 0.9], ["TEALIGHT", "WHITE", HOLE_X + 1.35, FLOOR, FRONT + 2.6, 0.8]],
+    "candles": [["HOLLY", "RED", 2.5, TTOP, 13.4, 0.9], ["TEALIGHT", "WHITE", HOLE_X + 1.35, FLOOR, FRONT + 2.6, 0.8]],
     # cookies to find: the counter, the planks, the stove, the table, the chair, then round the floor and its hiding places
-    "cookies": [[-8.0, 0.0, 1.3], [5.5, 0.0, 1.6], [14.2, 0.0, 0.6],
-                [2.6, -1.2, 6.7], [-6.4, STOP, 5.2],
-                [6.2, TTOP + 1.0, 15.2], [1.6, TTOP, 16.4], [13.2, CTOP, 15.0],
+    "cookies": [[-4.9, 0.0, 1.7], [5.5, 0.0, 1.6], [10.6, 0.0, -0.2],
+                [3.2, -1.2, 6.7], [-6.4, STOP, 5.2],
+                [6.2, TTOP + 1.0, 15.2], [8.3, TTOP, 15.9], [13.2, CTOP, 15.0],
                 [11.4, -8.35, 19.1], [-6.6, F, 6.6], [13.3, F, 8.9], [12.3, F, 13.5],
                 [4.8, F, 13.8], [3.2, F, 21.6], [-6.6, F, 22.6], [HOLE_X - 0.5, F, FRONT + 1.7], [14.2, F, 24.2], [4.0, F, 5.0]],
 }
