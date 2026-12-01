@@ -3,7 +3,8 @@ extends SceneTree
 ##   godot --headless --path . --audio-driver Dummy --fixed-fps 60 -s res://tests/play_test.gd
 ## 1 every cookie, then the happy dance and a fresh start from the mug; 2 the cat sees him, warns, chases and catches him
 ## (he keeps his cookies and pops out of his mug); 3 he gets away into every hiding place; 4 it leaves him alone in his
-## mug and up high; 5 a long run of strolls and chases, measuring that its body keeps out of the furniture.
+## mug and up high; 5 a long run of strolls and chases, measuring that its real, posed body keeps
+## out of everything, its own bed included.
 ## --only=3 runs one part. Moves with a third number are jumps.
 
 const TOUR := [
@@ -34,7 +35,6 @@ var main: Node
 var cat: Node
 var bad := 0
 var catches := 0
-var bed_brush := 0.0
 var now := 0.0
 
 
@@ -120,6 +120,10 @@ func a_catch() -> void:
 		check("catches him if he stands still (%.1f s into the chase)" % t, catches == 1 and main.act == main.Act.CAUGHT)
 		await until_pop()
 		check("he is back in his mug with his cookies (%d)" % main.cookies.found, main.act == main.Act.POP and main.cookies.found == had)
+		for i in 3:
+			await process_frame
+		check("the camera is on the mug as the picture opens (its aim is %.1f away, it is at %s)" % [main._focus.distance_to(Vector3(0.0, 2.9, 0.0)), main._camera.position],
+				main._focus.distance_to(Vector3(0.0, 2.9, 0.0)) < 1.5 and main._camera.position.y > 2.0)
 		await until_free()
 		check("out on the counter, at %s; the cat is %s" % [main._now, cat.Do.keys()[cat.doing]], absf(main._now.y) < 0.1)
 		# straight back down to it: it has had its fun and does not hunt until it has slept
@@ -162,6 +166,19 @@ func left_alone() -> void:
 			await tick()
 			hunted = hunted or cat.doing in [cat.Do.NOTICE, cat.Do.CHASE]
 		check("on/in %s" % spot[0], not hunted and catches == 0)
+	# caught right by a wall: he is not knocked into it, and the camera stays in the room
+	main.place(Vector3(5.0, -12.0, 25.5))
+	cat.position = Vector3(5.0, -12.0, 22.6)
+	for i in 90:
+		await tick()
+	main._on_caught()
+	var furthest := 0.0
+	while main.act == main.Act.CAUGHT:
+		await tick()
+		if main.act == main.Act.CAUGHT:
+			furthest = maxf(furthest, maxf(main._mouse.position.z, main._camera.position.z))
+	check("caught by the wall, he and the camera stay in the room (z %.2f of 26)" % furthest, furthest > 20.0 and furthest < 25.95)
+	await until_free()
 	main.place(main.HOP_SPOT)
 	main._on_caught()
 	check("not while he is caught or popping out of his mug", not main.can_be_caught())
@@ -172,74 +189,105 @@ func left_alone() -> void:
 
 func long_run() -> void:
 	print("-- 5 five minutes of the cat, with him popping up all over the floor")
-	var worst := 0.0
-	var worst_at := ""
+	_gather()
+	var worst := {}   # what it was doing -> [how deep, where]
+	var over := 0
+	var looks := 0
 	var seen := {}
 	var stuck := 0.0
 	var longest := 0.0
-	var into := false
-	var ticks_in := 0
 	var last: Vector3 = cat.position
 	cat.rest(1.0)
-	var spots := [Vector2(3.0, 20.4), Vector2(-1.5, 12.5), Vector2(6.0, 6.5), Vector2(8.4, 18.5), Vector2(0.4, 14.0), Vector2(9.3, 10.0), Vector2(-1.5, 23.5), Vector2(8.0, 24.6)]
+	var spots := [Vector2(3.0, 20.4), Vector2(-1.5, 11.0), Vector2(6.0, 6.5), Vector2(8.4, 18.5), Vector2(0.4, 14.0),
+			Vector2(9.3, 10.0), Vector2(-1.5, 23.5), Vector2(8.0, 24.6)]
 	for i in 60 * 300:
 		await tick()
 		if main.act == main.Act.FREE and i % 600 == 0:
 			var s: Vector2 = spots[(i / 600) % spots.size()]
 			if Vector2(cat.position.x, cat.position.z).distance_to(s) > 5.0:
 				main.place(Vector3(s.x, -12.0, s.y))
-		seen[cat.Do.keys()[cat.doing]] = int(seen.get(cat.Do.keys()[cat.doing], 0)) + 1
+		var what: String = cat.Do.keys()[cat.doing]
+		seen[what] = int(seen.get(what, 0)) + 1
 		if cat.doing in [cat.Do.STROLL, cat.Do.TO_BED]:
 			stuck = 0.0 if last.distance_to(cat.position) > 0.002 else stuck + 1.0 / 60.0
 			longest = maxf(longest, stuck)
 		last = cat.position
-		if not cat.doing in [cat.Do.NAP, cat.Do.GET_UP, cat.Do.LIE_DOWN]:
-			var by := overlap()
-			if by[0] > 0.3 and not into:
-				print("       into %.2f: %s; cat at %s heading %.2f speed %.1f, turning %s, way %s" % [by[0], by[1], cat.position, cat._heading, cat._speed, cat._turning, cat._way])
-			into = by[0] > 0.3
-			if into:
-				ticks_in += 1
-			if by[0] > worst:
-				worst = by[0]
-				worst_at = by[1]
+		if i % 5 == 0:
+			looks += 1
+			var by := _deepest()
+			if by[0] > 0.1:
+				over += 1
+			if not worst.has(what) or by[0] > worst[what][0]:
+				worst[what] = by
+	for p: Vector2 in cat._places + [cat._door]:
+		cat.doing = cat.Do.STROLL
+		check("it has room to turn right round at %s" % p, cat.can_turn_at(cat._open_near(p)))
 	print("       ", seen)
-	print("       %.1f s of 300 more than 0.3 into something" % (ticks_in / 60.0))
-	check("its body keeps out of the furniture (worst %.2f %s)" % [worst, worst_at], worst < 0.4)
-	print("       (and at most %.2f into the soft rim of its own bed)" % bed_brush)
+	var most := 0.0
+	for what: String in worst:
+		print("       %s: at most %.2f in (%s)" % [what, worst[what][0], worst[what][1]])
+		most = maxf(most, worst[what][0])
+	print("       more than 0.1 in at %d of %d looks; squeezed past something %d times" % [over, looks, cat.slips])
+	check("its real body, legs, head and tail keep out of everything (worst %.2f)" % most, most < 0.15)
 	check("it never gets stuck (longest standstill on a stroll %.1f s)" % longest, longest < 3.0)
-	check("it has slept, strolled and chased", seen.has("NAP") and seen.has("STROLL") and seen.has("CHASE"))
+	for what: String in ["NAP", "GET_UP", "STROLL", "NOTICE", "CHASE", "LIE_DOWN"]:
+		check("it did %s" % what, seen.has(what))
 
 
-## How far any part of its body (a line of circles from its rump to its nose) is into anything solid it could touch.
-func overlap() -> Array:
-	var worst := 0.0
+var _points: Array[Array] = []  # [mesh, some of its corners]
+
+
+## Some of the corners of every part of the cat (not its thread-thin whiskers).
+func _gather() -> void:
+	for mi: MeshInstance3D in cat.find_children("*", "MeshInstance3D", true, false):
+		if mi.get_parent() is MeshInstance3D or String(mi.name).begins_with("CatWhisker"):
+			continue
+		var corners: PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var some := PackedVector3Array()
+		for k in range(0, corners.size(), maxi(1, corners.size() / 90)):
+			some.append(corners[k])
+		_points.append([mi, some])
+
+
+## The deepest any of those corners is inside anything solid, or in the bed's rim (its own shape, from build_room.py).
+func _deepest() -> Array:
+	var deep := 0.0
 	var where := ""
-	var ahead := Vector2(sin(cat._heading), cos(cat._heading))
 	var data: Dictionary = main._room.data
 	var f: float = data["floor"]
-	for part: Array in [[-1.7, 0.85, 0.3], [-0.8, 1.1, 0.3], [0.2, 1.1, 0.3], [1.2, 1.0, 0.3], [2.0, 0.6, 0.3], [2.8, 1.2, 2.6], [3.6, 0.5, 2.6]]:
-		var at := Vector2(cat.position.x, cat.position.z) + ahead * float(part[0])
-		for s: Array in data["solids"]:
-			if s[2] >= f + 4.9 or s[3] <= f + float(part[2]):
-				continue
-			var near := Vector2(clampf(at.x, s[0], s[1]), clampf(at.y, s[4], s[5]))
-			var into: float = float(part[1]) - at.distance_to(near)
-			if into > worst:
-				worst = into
-				where = "at %s, box x %s..%s z %s..%s, part %s, %s" % [at, s[0], s[1], s[4], s[5], part[0], cat.Do.keys()[cat.doing]]
-		for r: Array in data["rounds"]:
-			if r[3] >= f + 4.9 or r[4] <= f + float(part[2]):
-				continue
-			if is_equal_approx(r[0], cat._bed.x) and is_equal_approx(r[1], cat._bed.z):
-				# its own soft bed: its back paws brush the rim as it sets off
-				bed_brush = maxf(bed_brush, float(part[1]) + float(r[2]) - at.distance_to(Vector2(r[0], r[1])))
-				continue
-			var into: float = float(part[1]) + float(r[2]) - at.distance_to(Vector2(r[0], r[1]))
-			if into > worst:
-				worst = into
-				where = "at %s, round %s %s, part %s, %s" % [at, r[0], r[1], part[0], cat.Do.keys()[cat.doing]]
-	return [worst, where]
+	var cat_at := "cat at %.1f %.1f %.1f facing %.2f" % [cat.position.x, cat.position.y, cat.position.z, cat._heading]
+	for entry: Array in _points:
+		var mi: MeshInstance3D = entry[0]
+		if not mi.is_visible_in_tree():
+			continue
+		var place: Transform3D = mi.global_transform
+		for c: Vector3 in entry[1]:
+			var p := place * c
+			for s: Array in data["solids"]:
+				if s[6] is String and s[6] == "camera":
+					continue
+				if p.x > s[0] and p.x < s[1] and p.y > s[2] and p.y < s[3] and p.z > s[4] and p.z < s[5]:
+					var into: float = [p.x - s[0], s[1] - p.x, p.y - s[2], s[3] - p.y, p.z - s[4], s[5] - p.z].min()
+					if s[3] == f:
+						into -= 0.12  # (the floor: a paw may press into it a little)
+					if into > deep:
+						deep = into
+						where = "%s in box x %.1f..%.1f y %.1f..%.1f z %.1f..%.1f, %s" % [mi.name, s[0], s[1], s[2], s[3], s[4], s[5], cat_at]
+			for r: Array in data["rounds"]:
+				var out := Vector2(p.x - r[0], p.z - r[1]).length()
+				if is_equal_approx(r[0], cat._bed.x) and is_equal_approx(r[1], cat._bed.z):
+					var rim := 0.0
+					for step: Array in [[2.30, 2.35, 0.4, 0.8], [2.35, 2.6, 0.8, 1.05], [2.6, 2.95, 1.05, 0.95], [2.95, 3.1, 0.95, 0.55]]:
+						if out >= step[0] and out < step[1]:
+							rim = lerpf(step[2], step[3], (out - float(step[0])) / (float(step[1]) - float(step[0])))
+					var under := minf(f + rim - p.y, minf(out - 2.3, 3.1 - out)) if rim > 0.0 else 0.0
+					if under > deep:
+						deep = under
+						where = "%s in the rim of its bed, %s" % [mi.name, cat_at]
+				elif p.y > r[3] and p.y < r[4] and float(r[2]) - out > deep:
+					deep = float(r[2]) - out
+					where = "%s in the round thing at %.1f %.1f, %s" % [mi.name, r[0], r[1], cat_at]
+	return [deep, where]
 
 
 func put_cat(at: Vector2, heading: float) -> void:

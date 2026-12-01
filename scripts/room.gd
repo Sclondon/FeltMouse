@@ -31,10 +31,11 @@ func build(phone: bool, candle_energy: float) -> void:
 	var low := _static(SOLID)
 	var big := _static(SOLID | BIG)
 	var sides := _static(SOLID | SIDES)
+	var camera_only := _static(BIG)
 	for s: Array in data["solids"]:
 		var on := low
 		if s[6] is String:
-			on = sides
+			on = camera_only if s[6] == "camera" else sides
 		elif s[6]:
 			on = big
 		elif s.size() > 7 and s[7] != "":

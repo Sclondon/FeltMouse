@@ -18,6 +18,7 @@ const UP := [Vector2(9.7, 8.9), Vector2(9.7, 18.0), Vector2(9.7, 24.2), Vector2(
 
 var main: Node
 var bad := 0
+var camera_in := 0
 
 
 func _initialize() -> void:
@@ -51,6 +52,7 @@ func _initialize() -> void:
 	for i in 200:
 		await physics_frame
 	check("jumps off it to the floor, at %s" % main._now, absf(main._now.y + 12.0) < 0.1)
+	check("the camera was never inside anything down in the room (%d times)" % camera_in, camera_in == 0)
 	print("FAILED %d" % bad if bad else "PASSED")
 	quit(1 if bad else 0)
 
@@ -62,6 +64,11 @@ func go(way: Array, what: String) -> void:
 	var ticks := 0
 	while not main.autopilot.is_empty() and ticks < 60 * 25:
 		await physics_frame
+		if main._camera.position.y < -1.0:
+			for s: Array in main._room.data["solids"]:
+				var c: Vector3 = main._camera.position
+				if (s[6] is String or s[6]) and c.x > s[0] and c.x < s[1] and c.y > s[2] and c.y < s[3] and c.z > s[4] and c.z < s[5]:
+					camera_in += 1
 		ticks += 1
 	var left: String = "" if main.autopilot.is_empty() else ", still wanting %s" % main.autopilot[0]
 	check("%s in %.1f s, at %s%s" % [what, ticks / 60.0, main._now, left], main.autopilot.is_empty())

@@ -147,6 +147,7 @@ var curtain := 0.0         ## 0 the whole picture .. 1 closed (drawn by the hud)
 var _curtain_to := 0.0
 var _cheer := 0.0          # 1 as he finds a cookie, fading: his arms go up
 var _snap := false         # the camera goes straight to him, unseen behind the closed picture
+var _snap_next := false    # and again the frame after (he is only drawn in his new place from then)
 var _flung := Vector3.ZERO # which way the cat bats him
 var _ding: AudioStreamPlayer
 var _mew: AudioStreamPlayer
@@ -752,7 +753,7 @@ func step(delta: float) -> void:
 			# harmless: batted up in the air, turning over, as the picture closes; then out of his mug he pops
 			clock += delta
 			var u := clock / CAUGHT_TIME
-			p.pos = _spot + _flung * u * 2.2 + Vector3(0.0, 4.0 * 2.2 * u * (1.0 - u) - FEET, 0.0)
+			p.pos = _spot + _flung * u + Vector3(0.0, 4.0 * 2.2 * u * (1.0 - u) - FEET, 0.0)
 			p.face = _face + u * 7.0
 			p.squash = 1.0 + 0.2 * sin(u * 14.0)
 			p.kick = 0.7 * sin(u * 16.0)
@@ -836,6 +837,8 @@ func _on_caught() -> void:
 	_spot = _now
 	_flung = (_spot - cat.position) * Vector3(1.0, 0.0, 1.0)
 	_flung = _flung.normalized() if _flung.length() > 0.1 else Vector3.BACK
+	# as far as there is room for, so he is never batted into a wall or the furniture
+	_flung *= maxf(_clear(_spot + Vector3.UP * 0.7, _flung * 2.8, Room.SOLID) - 0.6, 0.0)
 	_dust.ring(_spot, 9, 1.6, 0.26)
 	_on_ground = true
 	act = Act.CAUGHT
@@ -852,6 +855,7 @@ func _start_again() -> void:
 	yaw = 0.2
 	pitch = 0.3
 	_snap = true
+	_snap_next = true
 	_curtain_to = 0.0
 
 
@@ -1262,6 +1266,8 @@ func _apply(p: Pose) -> void:
 ## is kept out of the furniture and walls; with no room behind him it tips up to look down over him. In a hiding place
 ## it looks in from outside.
 func _place_camera(delta: float) -> void:
+	if act == Act.CAUGHT:
+		return  # (it keeps still while the picture closes)
 	_dragged += delta
 	var on_counter := _spot.y > -0.6 and _spot.z < 3.0
 	var walking := act == Act.FREE
@@ -1281,7 +1287,8 @@ func _place_camera(delta: float) -> void:
 
 	if _snap:
 		delta = 0.0
-		_snap = false
+		_snap = _snap_next
+		_snap_next = false
 		_tip = 0.0
 		_nook_in = 0.0
 		_nook = {}
@@ -1305,8 +1312,16 @@ func _place_camera(delta: float) -> void:
 	if _nook_in > 0.0 and not _nook.is_empty():
 		var into := smoothstep(0.0, 1.0, _nook_in)
 		var eye: Array = _nook["eye"]
-		at = at.lerp(Vector3(eye[0], eye[1], eye[2]), into)
-		look = look.lerp(head, into)
+		var outside := Vector3(eye[0], eye[1], eye[2])
+		var between := at.lerp(outside, into)
+		if into < 1.0 and _clear(head, between - head, Room.BIG) < head.distance_to(between) - 0.05:
+			# the swing from one to the other would go through something: a straight cut instead
+			if not now_in.is_empty():
+				at = outside
+				look = head
+		else:
+			at = between
+			look = look.lerp(head, into)
 	elif _nook_in <= 0.0:
 		_nook = {}
 	_camera.position = at

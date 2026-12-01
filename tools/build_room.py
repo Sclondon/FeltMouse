@@ -41,7 +41,7 @@ for _name in [k for k in COL]:
     COL[_name] = tuple(c ** 2.2 for c in COL[_name])  # (picked as they look on a screen)
 
 AREA = "room"
-SOLIDS = []    # [x0, x1, y0, y1, z0, z1, does it stop the camera, the area that fades when it hides him (or "")]
+SOLIDS = []    # [x0, x1, y0, y1, z0, z1, does it stop the camera ("side": a side wall; "camera": only the camera), the area that fades when it hides him (or "")]
 ROUNDS = []    # [x, z, radius, y0, y1, the area that fades (or none)]
 PLANKS = []    # {"from", "to", "wide", "thick"}: the middle of the plank's TOP at each end
 NO_CAT = []    # [x0, x1, z0, z1]: where the cat cannot get its body, and he is safe
@@ -284,6 +284,8 @@ BODY0 = FLOOR + GAP
 gbox("StoveBody", SX0, SX1, BODY0, STOP - 0.3, SZ0, SZ1, "enamel_cream", soft=0.25)
 gbox("StoveTop", SX0, SX1 + 0.12, STOP - 0.34, STOP, SZ0 - 0.08, SZ1 + 0.08, "enamel_black", soft=0.1)
 SOLIDS.append([SX0, SX1 + 0.1, BODY0, STOP, 2.9, SZ1 + 0.08, True])  # (no crack for him between it and the counter)
+SOLIDS.append([SX0, SX1 + 0.25, BODY0, STOP - 0.3, SZ0, SZ1, True])  # (out to the oven door)
+SOLIDS.append([SX1, SX1 + 0.85, BODY0, STOP, SZ0, SZ1, "camera"])  # (the handle, its lights and the knobs)
 for x in (SX0 + 0.5, SX1 - 0.5):
     for z in (SZ0 + 0.5, SZ1 - 0.5):
         gbox("StoveLeg", x - 0.22, x + 0.22, FLOOR, BODY0 + 0.1, z - 0.22, z + 0.22, "enamel_black", solid=True)
@@ -304,13 +306,14 @@ gput(lathe("Pot", [(0, 0.1), (0.85, 0.1), (1.0, 0.22), (1.05, 1.5), (1.12, 1.56)
 gput(lathe("PotLid", [(0, 1.6), (1.05, 1.6), (0.9, 1.8), (0.2, 1.95), (0.16, 2.1), (0.26, 2.22), (0, 2.28)], "enamel_red", segs=32), -7.8, STOP, 8.1)
 ROUNDS.append([-7.8, 8.1, 1.1, STOP, STOP + 2.2])
 NOOKS.append({"box": [SX0, SX1 - 0.1, FLOOR - 0.5, BODY0, SZ0, SZ1], "yaw": math.pi / 2, "eye": [4.0, FLOOR + 1.35, 6.5]})
-NO_CAT.append([SX0, SX1, SZ0, SZ1])
+NO_CAT.append([SX0, SX1 + 0.25, SZ0, SZ1])
 
 # ---------------------------------------------------------------- the fridge, on feet, in the front left corner
 AREA = "fridge"
 FX0, FX1, FZ0, FZ1, FTOP = LEFT, -3.6, 19.4, FRONT, 9.0
 gbox("FridgeBody", FX0, FX1, BODY0, FTOP, FZ0, FZ1 - 0.02, "enamel_mint", soft=0.5)
-SOLIDS.append([FX0, FX1, BODY0, FTOP, FZ0, FZ1, True])
+SOLIDS.append([FX0, FX1 + 0.38, BODY0, FTOP, FZ0, FZ1, True])  # (out to the doors)
+SOLIDS.append([FX1, FX1 + 0.95, BODY0, FTOP, FZ0, FZ1, "camera"])  # (the handles and magnets: only the camera keeps off them)
 for x in (FX0 + 0.5, FX1 - 0.5):
     for z in (FZ0 + 0.5, FZ1 - 0.5):
         gbox("FridgeFoot", x - 0.24, x + 0.24, FLOOR, BODY0 + 0.1, z - 0.24, z + 0.24, "enamel_black", solid=True)
@@ -322,7 +325,7 @@ for nm, y0, y1 in (("A", -3.6, 1.4), ("B", 3.4, 5.6)):
 for i, (y, z, c) in enumerate(((-5.2, 22.6, "red"), (-4.4, 23.7, "green"), (-5.9, 24.0, "yellow"), (-3.5, 22.9, "red"))):
     tag(ellipsoid("Magnet%d" % i, B(FX1 + 0.36, y, z), (0.12, 0.24, 0.24), "gumdrop_" + c, subsurf=0))
 NOOKS.append({"box": [FX0, FX1 - 0.1, FLOOR - 0.5, BODY0, FZ0, FZ1], "yaw": math.pi / 2, "eye": [4.0, FLOOR + 1.35, 22.6]})
-NO_CAT.append([FX0, FX1 + 0.2, FZ0, FZ1])
+NO_CAT.append([FX0, FX1 + 0.38, FZ0, FZ1])
 
 # ---------------------------------------------------------------- the table, the chair, and the planks between them
 AREA = "table"
@@ -444,7 +447,8 @@ DATA = {
     "solids": SOLIDS, "rounds": ROUNDS, "planks": PLANKS, "no_cat": NO_CAT, "nooks": NOOKS,
     "tree": [TREE[0], FLOOR, TREE[1]], "bed": [BED[0], FLOOR, BED[1]],
     # the cat's round: open places it strolls between
-    "cat_way": [[-1.2, 6.6], [4.6, 6.4], [8.0, 7.0], [-1.2, 18.6], [2.4, 20.4], [7.4, 20.4], [0.0, 9.0]],
+    "cat_way": [[1.0, 7.0], [4.5, 7.0], [8.5, 6.9], [1.0, 21.0], [4.5, 21.2], [9.0, 21.0]],  # (with room to turn right round)
+    "cat_turn": [1.0, 20.8],  # where it turns to go to bed
     # strings of bulbs: [line, which way is off the wall]
     "strings": [
         [swag((TX0, TTOP - 0.35, TZ1 + 0.06), ((TX0 + TX1) / 2, TTOP - 0.35, TZ1 + 0.06), 0.7), [0, 0, 1]],

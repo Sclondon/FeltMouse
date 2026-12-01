@@ -16,7 +16,7 @@ cart's `?v=` in the site's games.tsx. The reference photo and concept art (`art_
 - **The cat** naps in its bed and gets up for strolls, and never leaves the floor. If it sees him in the open it hops,
   puffs up its tail, mews and stares for `WARNING` seconds (a cat's head with a "!" shows over it, or at the edge of
   the screen if it is out of view: amber, then red) and then runs at him, faster than he can run. It gives up when he is
-  under the stove, the fridge, the chair or the tree, in the mouse hole or up off the floor, or when it is out of puff;
+  under the stove, the fridge, the table, the chair or the tree, in the mouse hole or up off the floor, or when it is out of puff;
   then it takes no notice for a while and goes to the place furthest from him. If it catches him it bats him in the
   air, the picture closes, and he pops out of his mug with his cookies kept; the cat goes to bed. It cannot have him in
   his mug, popping out or dancing.
@@ -49,7 +49,11 @@ the floor is one flat rectangle.
 - **The cat and the star cookie** are built by `tools/build_cat.py` (`tools/cat.blend`, `tools/cookie.blend`). The
   cat hangs from pivots, as the mouse does; its stripes are one 512 pixel picture worn on the same felt shader
   (`paint`), with fewer layers of fuzz (`CAT_SHELLS`). `scripts/cat.gd` is all it does and how it moves: its middle
-  keeps to its way and it faces a point further on, so its long head stays over clear floor. `scripts/cookies.gd` is
+  keeps to its way and it faces a point further on, so its head leads it round corners; its whole body (`BODY`, circles
+  along its length) is pushed clear of anything solid, it picks the way round that has room to turn, and its tail goes
+  up when something is behind it. It is drawn at `SIZE` 0.8 of its model: at full size the kitchen had almost nowhere
+  for it to turn round. Its stopping places (`cat_way`, `cat_turn` in `data/room.json`) must all have that room:
+  `tests/play_test.gd` part 5 checks. Low rails on the table and the chair keep it out and let him in. `scripts/cookies.gd` is
   the cookies (one draw, no fuzz). The two sounds are made by `tools/make_sounds.mjs`.
 - **The camera** (`_place_camera`): on the counter it is as it was. In the room it goes right round, turns gently after
   him, keeps out of the furniture and walls, tips up when there is no room behind, and looks into hiding places from
@@ -121,12 +125,14 @@ the floor is one flat rectangle.
 ## Checking
 
 - `tests/walk_test.gd`: he walks down to the floor, into every hiding place and back up. `tests/play_test.gd`: every
-  cookie, the cat's warning, a catch, an escape to each hiding place, and five minutes of the cat measured against the
-  furniture (`-- --only=1` to `5` for one part; the whole run takes some minutes on a busy PC, so run the parts apart).
+  cookie, the cat's warning, a catch, an escape to each hiding place, and five minutes of the cat, its real posed model (not
+  its whiskers) measured against the furniture and its bed (`-- --only=1` to `5` for one part; the whole run takes some minutes on a busy PC, so run the parts apart).
   Both headless: `godot --headless --path . --audio-driver Dummy --fixed-fps 60 -s res://tests/play_test.gd`
 - `tests/room_shots.gd` takes a picture of each area, `tests/cat_poses.gd` each of the cat's poses from four sides
-  (both need a window: `--position 400,1500`).
+  , `tests/game_shots.gd` the cookies, the cat's warning, a catch
+  and the dance, and `tests/attract.gd` makes the arcade's film. `tests/heaviest.gd` finds and times the heaviest
+  view, `tests/perf.gd` a few fixed ones. All need a window (`--position 400,1500`), and `-- --phone` gives any of
+  them the phone settings. `tests/shots.gd` and `tests/walk_strip.gd` are older: they step the game by hand, which
+  no longer walks him.
 - Faces turned inward: `blender -b tools/cat.blend --python tools/inside_out.py` (and `room`, `cookie`).
 - Model from six sides: `blender -b tools/mouse.blend --python tools/look.py -- <out dir>`
-- The game playing itself, with pictures (and `--frames=<dir>` for a film):
-  `godot --path . --audio-driver Dummy --resolution 540x960 -s res://tests/shots.gd -- --out=<dir>`

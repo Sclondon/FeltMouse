@@ -32,7 +32,7 @@ func _initialize() -> void:
 	await wait(0.22)
 	await shot("found")
 	await stand(Vector3(0.5, -12.0, 20.4), 0.0)
-	put_cat(Vector2(-1.0, 11.5), 0.15)
+	put_cat(Vector2(-0.4, 12.6), 0.1)
 	await until(cat.Do.NOTICE)
 	await wait(0.6)
 	await shot("notice")
